@@ -1,0 +1,296 @@
+var assert = require('assert');
+var should = require('should');
+var { expect } = require('chai');
+
+
+var DEFAULT_TIMEOUT = 5000;
+var DEFAULT_TIMEOUT_MID = 2500;
+var DEFAULT_TIMEOUT_MIN = 1000;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve,ms));
+const{ execSync } = require("child_process");
+var platformVersion = process.env.os_version;
+exports.setCommonMethods = (driver) => {
+    
+
+    driver.addCommand("SafeFindElement", async function(selectors = [], timeout = 5000) {
+        for (let selector of selectors) {
+            try {
+                const element = await driver.$(selector);
+                if (await element.waitForDisplayed({ timeout })) {
+                    await driver.log(`Element bulundu: ${selector}`);
+                    return element;
+                }
+            } catch (err) {
+                await driver.log(`Hata kontrol edilirken: ${selector} -> ${err.message}`);
+                throw err;
+            }
+        }
+
+        await driver.log(`Element bulunamadı`);
+        return null;
+    });
+
+    driver.addCommand("SwipeByViewport", async(direction = 'horizontal', startPercentage = 80, endPercentage = 20, anchorPercentage = 50, repeatCount = 1, duration = 500, SaveScreen = true) => {
+        const {width, height} = await driver.getWindowSize();
+
+        let startX, startY, endX, endY;
+
+        switch(direction) {
+            case 'vertical' :
+                startY = height * startPercentage / 100;
+                endY = height * endPercentage / 100;
+                startX = width * anchorPercentage / 100;
+                endX = startX;
+                break;
+
+            case 'horizontal' :
+                startY = height * anchorPercentage / 100;
+                endY = startY;
+                startX = width * startPercentage / 100;
+                endX = width * endPercentage / 100;
+                break;
+
+            default: throw new Error("Unknown swipe direction: " + direction);
+        }
+
+        for(let i = 0; i < repeatCount; i++){
+            await driver.performActions([{
+            type: 'pointer',
+            id: 'finger1',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              { type: 'pointerMove', duration: 0, x: startX, y: startY, origin: 'viewport' },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerMove', duration: duration, x: endX, y: endY, origin: 'viewport' },
+              { type: 'pointerUp', button: 0 }
+            ]
+            }]);
+
+            await driver.pause(2000);
+            if(SaveScreen){
+                await driver.saveScreen();
+            }
+        }
+    });
+
+
+    driver.addCommand("SafeClick", async function(selector, ElementName = 'Element', timeout = 5000, repeatCount = 1, SaveScreen = true) {
+        try {
+            const element = await driver.$(selector);
+
+            // Ekranda görünür olmasını bekle
+            await element.waitForDisplayed({ timeout });
+
+            for (let i = 0; i < repeatCount; i++) {
+                await element.click();
+                await driver.pause(2000);
+
+                if (SaveScreen) {
+                    await driver.saveScreen();
+                }
+
+                await driver.log(`[SafeClick] Element tıklandı: ${ElementName}`);
+            }
+
+        } catch (err) {
+            await driver.log(`[SafeClick] HATA: ${ElementName} -> ${err.message}`);
+            throw err;
+        }
+    });
+
+
+    driver.addCommand("SafeTapElement", async function(selector, ElementName = 'Element', timeout = 5000, repeatCount = 1, SaveScreen = true){
+        
+        try {
+            const el = await driver.$(selector);
+            await el.waitForDisplayed({timeout: timeout});
+            const rect = await this.getElementRect(el.elementId);
+            const centerX = Math.floor(rect.x + (rect.width / 2) - 40);
+            const centerY = Math.floor(rect.y + (rect.height / 2) - 40);
+            for(let i = 0; i < repeatCount; i++){
+                await driver.performActions([
+                    {
+                        type: 'pointer',
+                        id: 'finger1',
+                        parameters: { pointerType: 'touch' },
+                        actions: [
+                            { type: 'pointerMove', duration: 0, x: centerX, y: centerY, origin: 'viewport' },
+                            { type: 'pointerDown', button: 0 },
+                            { type: 'pause', duration: 50 },
+                            { type: 'pointerUp', button: 0 }
+                        ]
+                    }
+                ]);
+                await driver.pause(2000);
+                if(SaveScreen){
+                    await driver.saveScreen();
+                }
+                await driver.log(`[SafeTapElement] Element tıklandı: ${ElementName}`);
+            }
+            
+            
+        } catch (err) {
+            await driver.log(`[SafeTapElement] HATA: ${err.message}`);
+            throw err;
+        }
+    });
+
+    driver.addCommand("SafeSetValue", async function(selector, value = "", timeout = 2000, SaveScreen = true){
+        const el = await this.$(selector);
+        await el.clearValue();
+        const isVisible = await el.waitForDisplayed({timeout: timeout});
+        if(isVisible){
+            await el.setValue(value);
+            await driver.pause(2000);
+            if(SaveScreen){
+                await driver.saveScreen();
+            }
+        }
+        else{
+            await driver.log("Element gözükmedi");
+        }
+    });
+
+    driver.addCommand("CheckEnabled", async function(selector, elementName = "Element", Expected = true) {
+        try {
+            const el = await this.$(selector);
+            const isEnabled = await el.isEnabled();
+
+            if(Expected){
+                if (isEnabled) {
+                    await driver.log(`[CheckEnabled] BAŞARILI: ${elementName} aktif durumda.`);
+                } 
+                else {
+                    throw new Error(`${elementName} aktif olmalıydı fakat inaktif olarak gözlendi!`);
+                }
+            }
+            else{
+                if (isEnabled) {
+                    throw new Error(`${elementName} inaktif olmalıydı fakat aktif olarak gözlendi!`);
+                } 
+                else {
+                    await driver.log(`[CheckEnabled] BAŞARILI: ${elementName} inaktif durumda.`);
+                }
+            }
+
+
+        } catch (err) {
+            await driver.log(`[CheckEnabled] HATA: ${err.message}`);
+            throw err;
+        }
+    });
+
+    driver.addCommand("CheckDisplayed", async function(selector, elementName = "Element", Expected = true) {
+        try {
+            const el = await this.$(selector);
+            const isDisplayed = await el.isDisplayed();
+
+            if (Expected) {
+                if (isDisplayed) {
+                    await driver.log(`[CheckDisplayed] BAŞARILI: ${elementName} ekranda görünüyor.`);
+                } else {
+                    throw new Error(`${elementName} görünür olmalıydı fakat görünmedi!`);
+                }
+            } else {
+                if (isDisplayed) {
+                    throw new Error(`${elementName} görünmemeliydi fakat görünüyor!`);
+                } else {
+                    await driver.log(`[CheckDisplayed] BAŞARILI: ${elementName} görünmüyor (beklendiği gibi).`);
+                }
+            }
+
+        } catch (err) {
+            await driver.log(`[CheckDisplayed] HATA: ${err.message}`);
+            throw err;
+        }
+    });
+
+
+    driver.addCommand("TextVerify", async function(selector, expectedText, elementName = "Element", Expected = true) {
+        try {
+            const el = await this.$(selector);
+            const actualText = await el.getText();
+
+            if (Expected) {
+                if (actualText.trim() === expectedText.trim()) {
+                    await driver.log(`[TextVerify] BAŞARILI: ${elementName} metni doğru görünüyor. "${expectedText}"`);
+                } else {
+                    throw new Error(`${elementName} metni yanlış! Beklenen metin "${expectedText}" ama görünen "${actualText}"`);
+                }
+            } else {
+                if (actualText.trim() === expectedText.trim()) {
+                    throw new Error(`${elementName} metni "${expectedText}" olmamalıydı ama öyle görünüyor!`);
+                } else {
+                    await driver.log(`[TextVerify] BAŞARILI: ${elementName} metni farklı görünüyor. (Gerçek: "${actualText}")`);
+                }
+            }
+
+        } catch (err) {
+            await driver.log(`[TextVerify] HATA: ${err.message}`);
+            throw err;
+        }
+    });
+
+
+    driver.addCommand("CheckTextLength", async function(selector, elementName = "Element", maxChars = 100) {
+        try {
+            const el = await this.$(selector);
+            const textValue = await el.getText();
+            const charCount = textValue.length;
+
+            await driver.log(`[CheckTextLength] ${elementName} text: "${textValue}" (Uzunluk: ${charCount})`);
+
+            if (charCount > maxChars) {
+                throw new Error(`[CheckTextLength] ${elementName} metni çok uzun! Limit: ${maxChars}, Gerçek: ${charCount}`);
+            } else {
+                await driver.log(`[CheckTextLength] BAŞARILI: ${elementName} metin uzunluğu limit içinde (<= ${maxChars}).`);
+            }
+        } catch (err) {
+            await driver.log(`[CheckTextLength] HATA: ${err.message}`);
+            throw err;
+        }
+    });
+
+    driver.addCommand("Closing_Webview", async function(Drag_Handle_Xpath, Webview_Title_Xpath){
+        let Drag_Handle = await driver.$(Drag_Handle_Xpath);
+        let Webview_Title = await driver.$(Webview_Title_Xpath);
+        await driver.pause(2000);
+        const { x, y } = await Drag_Handle.getLocation();
+        const { width, height } = await Drag_Handle.getSize();
+        const size = await driver.getWindowSize();
+        const endY = Math.floor(size.height - 50);
+        const centerX = Math.floor(x + (width / 2));
+        const centerY = Math.floor(y + (height / 2));
+        await driver.performActions([{
+            type: 'pointer',
+            id: 'finger1',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              { type: 'pointerMove', duration: 0, x: centerX, y: centerY, origin: 'viewport' },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerMove', duration: 500, x: centerX, y: endY, origin: 'viewport' },
+              { type: 'pointerUp', button: 0 }
+            ]
+            }]);
+        await driver.CheckDisplayed(Webview_Title_Xpath, "Webview Title", false);
+    });
+
+    driver.addCommand("waitForLoadingAnimation", async function(selector){
+        const timeout = 30000;
+        const interval = 1000;
+        let elapsedTime = 0;
+        while (elapsedTime < timeout){
+            const isVisible = await driver.$(selector).isDisplayed()
+            if (!isVisible) {
+                driver.log("Loading animation kapandı");
+                return true;
+            }
+            driver.log(`Loading animation görünüyor... (${elapsedTime / 1000}s geçti)`);
+            await driver.pause(interval);
+            elapsedTime += interval;
+        }
+        driver.log("Timeout süresi aşıldı, loading animation kapanmadı");
+        return false;
+    });
+}
